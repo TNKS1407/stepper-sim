@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stepper Motor Selection Simulator</title>
+    <link rel="stylesheet" href="styles.css?v=20260610f" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">2-phase hybrid stepper solver</p>
+          <h1>ステッピングモータ選定シミュレータ</h1>
+        </div>
+        <div class="top-actions">
+          <span class="status-chip" id="modelStatus">Nidec KV42 preset</span>
+          <button class="primary-button" id="runButton" type="button">再計算</button>
+        </div>
+      </header>
+
+      <nav class="page-tabs" aria-label="main pages">
+        <button class="page-tab-button active" data-page-target="simulator" type="button">シミュレータ</button>
+        <button class="page-tab-button" data-page-target="load" type="button">負荷計算</button>
+        <button class="page-tab-button" data-page-target="method" type="button">計算方法</button>
+        <button class="page-tab-button" data-page-target="reference" type="button">代表値</button>
+      </nav>
+
+      <section class="page-section active" id="page-simulator" data-page="simulator">
+        <section class="workspace">
+        <aside class="panel control-panel" aria-label="simulation inputs">
+          <div class="panel-title-row">
+            <h2>条件</h2>
+            <button class="ghost-button" id="resetButton" type="button">初期値</button>
+          </div>
+          <div id="controls"></div>
+
+          <section class="control-section torque-curve-section">
+            <h3>速度-トルク曲線</h3>
+            <label class="textarea-label" for="torqueCurveInput">JSON / CSV</label>
+            <textarea id="torqueCurveInput" rows="9" spellcheck="false" placeholder="JSONまたはCSVを貼り付け。CSV例: pps,torque_nm,label"></textarea>
+            <div class="button-row">
+              <button class="ghost-button mini" id="loadTorqueCurveButton" type="button">読み込み</button>
+              <button class="ghost-button mini" id="clearTorqueCurveButton" type="button">クリア</button>
+              <button class="ghost-button mini" id="exampleTorqueCurveButton" type="button">例を入れる</button>
+            </div>
+            <input id="torqueCurveFile" type="file" accept=".json,.csv,application/json,text/csv,text/plain" />
+            <label class="textarea-label" for="torqueCurveSelect">使用する曲線</label>
+            <select id="torqueCurveSelect"></select>
+            <label class="textarea-label" for="torqueCurveBasis">曲線のPPS基準</label>
+            <select id="torqueCurveBasis">
+              <option value="auto">自動判定</option>
+              <option value="full_step_pps">フルステップ相当PPS</option>
+              <option value="input_step_pps">現在のSTEP入力PPS</option>
+            </select>
+            <div id="torqueCurveStatus" class="curve-status">速度-トルク曲線は未使用です。</div>
+            <p class="field-help">JSONは指定の <code>curves[].approx_points</code> 形式に加え、Graph Workbenchの <code>graph.curves</code> / <code>edited_curves</code> 形式にも対応。CSVは <code>pps</code> / <code>rpm</code> / <code>x,y</code> 系を読みます。</p>
+          </section>
+        </aside>
+
+        <section class="sim-column" aria-label="simulation results">
+          <section class="metric-grid" id="metrics"></section>
+
+          <section class="visual-row">
+            <div class="panel vector-panel">
+              <div class="panel-title-row">
+                <h2>ベクトル</h2>
+                <span id="timeReadout">0.000 s</span>
+              </div>
+              <canvas id="vectorCanvas" width="380" height="300"></canvas>
+            </div>
+            <div class="panel log-panel">
+              <div class="panel-title-row">
+                <h2>モデルレビュー</h2>
+                <span id="riskBadge" class="risk-badge">INFO</span>
+              </div>
+              <div id="warnings" class="warnings"></div>
+            </div>
+          </section>
+
+          <section class="panel chart-panel">
+            <div class="panel-title-row">
+              <h2>時間応答</h2>
+              <div class="chart-toolbar">
+                <div class="chart-tabs" role="tablist" aria-label="chart selection">
+                  <button class="tab-button active" data-chart="speed" type="button">速度</button>
+                  <button class="tab-button" data-chart="error" type="button">追従誤差</button>
+                  <button class="tab-button" data-chart="current" type="button">相電流</button>
+                  <button class="tab-button" data-chart="torque" type="button">トルク</button>
+                </div>
+                <div class="chart-actions">
+                  <label class="inline-toggle" title="脱出トルクを状態量ではなく、現在速度から読んだ参照上限として重ねます。">
+                    <input id="showTorqueLimitInTime" type="checkbox" checked />
+                    脱出トルク参照
+                  </label>
+                  <span class="small-chip" id="chartZoomReadout">全体</span>
+                  <button class="ghost-button mini" id="zoomInButton" type="button">拡大</button>
+                  <button class="ghost-button mini" id="zoomOutButton" type="button">縮小</button>
+                  <button class="ghost-button mini" id="zoomResetButton" type="button">全体</button>
+                </div>
+              </div>
+            </div>
+            <canvas id="chartCanvas" width="920" height="360"></canvas>
+            <div id="chartLegend" class="chart-legend-box"></div>
+            <p class="chart-hint">波形上を横方向にドラッグすると時間軸を拡大できます。ホイールでも拡大/縮小できます。脱出トルク参照は、入力曲線がある場合だけ「現在速度での上限目安」として表示します。</p>
+          </section>
+
+          <section class="panel curve-panel">
+            <div class="panel-title-row">
+              <h2>速度-トルク運転点</h2>
+              <span id="torqueCurveBasisReadout" class="small-chip">full-step kpps</span>
+            </div>
+            <canvas id="torqueCurveCanvas" class="torque-curve-canvas" width="1040" height="430"></canvas>
+            <div id="torqueCurveLegend" class="curve-legend-list"></div>
+            <p class="chart-hint">曲線を入れていない場合も、過渡中の実トルクをフルステップ相当kpps上に表示します。曲線入力時は、その曲線、現在点、目標点、過渡軌跡を重ねます。</p>
+          </section>
+
+          <section class="panel table-panel">
+            <div class="panel-title-row">
+              <h2>ステップサンプル</h2>
+              <span id="sampleCount"></span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>t [ms]</th>
+                    <th>cmd pulse</th>
+                    <th>rpm</th>
+                    <th>err [step]</th>
+                    <th>Ia [A]</th>
+                    <th>Ib [A]</th>
+                    <th>Tavg [N m]</th>
+                  </tr>
+                </thead>
+                <tbody id="sampleRows"></tbody>
+              </table>
+            </div>
+          </section>
+
+        </section>
+
+        <aside class="panel compare-panel" aria-label="driver comparison">
+          <div class="panel-title-row">
+            <h2>IC比較</h2>
+            <span id="compareMode"></span>
+          </div>
+          <div id="driverCards" class="driver-cards"></div>
+          <div class="source-box">
+            <h3>参照</h3>
+            <a href="https://www.nidec-advancedmotor.com/en/digital/c_ste/index.html" target="_blank" rel="noreferrer">Nidec stepping motor catalog</a>
+            <a href="https://www.analog.com/en/products/tmc5240.html" target="_blank" rel="noreferrer">ADI Trinamic TMC5240</a>
+            <a href="https://www.analog.com/en/products/tmc2210.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2210</a>
+            <a href="https://www.analog.com/en/products/tmc2209.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2209</a>
+            <a href="https://www.analog.com/en/products/tmc2226.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2226</a>
+            <a href="https://www.analog.com/en/products/tmc5160.html" target="_blank" rel="noreferrer">ADI Trinamic TMC5160</a>
+            <a href="https://www.analog.com/en/products/tmc2240.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2240</a>
+            <a href="https://www.analog.com/en/products/tmc2130.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2130</a>
+            <a href="https://www.analog.com/en/products/tmc2660.html" target="_blank" rel="noreferrer">ADI Trinamic TMC2660</a>
+            <a href="https://www.ti.com/product/DRV8825" target="_blank" rel="noreferrer">TI DRV8825</a>
+            <a href="https://www.ti.com/product/DRV8434S" target="_blank" rel="noreferrer">TI DRV8434S</a>
+            <a href="https://www.ti.com/product/DRV8428" target="_blank" rel="noreferrer">TI DRV8428</a>
+            <a href="https://www.ti.com/product/DRV8436" target="_blank" rel="noreferrer">TI DRV8436</a>
+            <a href="https://www.ti.com/product/DRV8452" target="_blank" rel="noreferrer">TI DRV8452</a>
+            <a href="https://www.ti.com/product/DRV8462" target="_blank" rel="noreferrer">TI DRV8462</a>
+            <a href="https://www.ti.com/product/DRV8886" target="_blank" rel="noreferrer">TI DRV8886</a>
+            <a href="https://www.ti.com/product/DRV8889-Q1" target="_blank" rel="noreferrer">TI DRV8889-Q1</a>
+            <a href="https://www.allegromicro.com/en/products/motor-drivers/brush-dc-motor-drivers/a4988" target="_blank" rel="noreferrer">Allegro A4988</a>
+            <a href="https://www.st.com/en/motor-drivers/stspin820.html" target="_blank" rel="noreferrer">ST STSPIN820</a>
+            <a href="https://www.st.com/en/motor-drivers/l6470.html" target="_blank" rel="noreferrer">ST L6470</a>
+            <a href="https://www.st.com/en/motor-drivers/l6208.html" target="_blank" rel="noreferrer">ST L6208</a>
+            <a href="https://www.monolithicpower.com/en/products/motor-drivers-and-motor-controllers/mp6500.html" target="_blank" rel="noreferrer">MPS MP6500</a>
+            <a href="https://toshiba.semicon-storage.com/us/semiconductor/product/motor-driver-ics/stepping-motor-driver-ics/detail.TB67S109AFNG.html" target="_blank" rel="noreferrer">Toshiba TB67S109A</a>
+            <a href="https://toshiba.semicon-storage.com/us/semiconductor/product/motor-driver-ics/stepping-motor-driver-ics/detail.TB67S249FTG.html" target="_blank" rel="noreferrer">Toshiba TB67S249FTG</a>
+            <a href="https://toshiba.semicon-storage.com/info/TB6600HG_datasheet_en_20160610.pdf?did=14683&prodName=TB6600HG" target="_blank" rel="noreferrer">Toshiba TB6600HG</a>
+            <a href="https://www.onsemi.com/pdf/datasheet/amis-30543-d.pdf" target="_blank" rel="noreferrer">onsemi AMIS-30543</a>
+          </div>
+        </aside>
+        </section>
+      </section>
+
+      <section class="page-section" id="page-load" data-page="load">
+        <section class="panel prose-panel load-panel" id="loadWorksheet">
+          <div class="panel-title-row">
+            <h2>負荷計算ワークシート</h2>
+            <div class="button-row">
+              <button class="ghost-button mini" id="loadRepresentativeExampleButton" type="button">代表例</button>
+              <button class="primary-button mini" id="loadApplyButton" type="button">シミュレータへ反映</button>
+            </div>
+          </div>
+          <p class="reference-note">直動負荷の選定計算です。ベルト/プーリ、タイミングベルト、ボールねじを切り替え、<code>F</code>、<code>T<sub>L</sub></code>、<code>T<sub>a</sub></code>、必要トルク、余裕率、慣性比を確認します。速度を基準にし、PPSはマイクロステップ設定から自動換算します。</p>
+          <div class="load-layout">
+            <section class="load-input-card">
+              <h3>入力</h3>
+              <div class="field-grid load-field-grid">
+                <div class="field wide">
+                  <label>機構 <span class="unit">mechanism</span></label>
+                  <select data-load-field="mechanism">
+                    <option value="belt_pulley">ベルト / プーリ</option>
+                    <option value="timing_belt">タイミングベルト</option>
+                    <option value="ball_screw">ボールねじ</option>
+                  </select>
+                </div>
+                <div class="field wide">
+                  <label>加速トルク式 <span class="unit">mode</span></label>
+                  <select data-load-field="mode">
+                    <option value="legacy_pulse">自起動/f²式: Tₐ=Jθₛf²/2</option>
+                    <option value="time">加速時間指定: Tₐ=Jα</option>
+                  </select>
+                </div>
+                <div class="field"><label>移動質量 m <span class="unit">kg</span></label><input data-load-field="massKg" inputmode="decimal" /></div>
+                <div class="field"><label>外力 F<sub>A</sub> <span class="unit">N</span></label><input data-load-field="externalForceN" inputmode="decimal" /></div>
+                <div class="field"><label>傾斜角 θ <span class="unit">deg</span></label><input data-load-field="slopeDeg" inputmode="decimal" /></div>
+                <div class="field"><label>摩擦係数 μ <span class="unit">-</span></label><input data-load-field="frictionCoef" inputmode="decimal" /></div>
+                <div class="field"><label>プーリ径 D <span class="unit">mm</span></label><input data-load-field="pulleyDiameterMm" inputmode="decimal" /></div>
+                <div class="field"><label>ボールねじリード P<sub>B</sub> <span class="unit">mm/rev</span></label><input data-load-field="screwLeadMm" inputmode="decimal" /></div>
+                <div class="field"><label>効率 η <span class="unit">0-1</span></label><input data-load-field="efficiency" inputmode="decimal" /></div>
+                <div class="field"><label>予圧荷重 F<sub>0</sub> <span class="unit">N</span></label><input data-load-field="preloadForceN" inputmode="decimal" /></div>
+                <div class="field"><label>予圧摩擦 μ<sub>0</sub> <span class="unit">-</span></label><input data-load-field="preloadFrictionCoef" inputmode="decimal" /></div>
+                <div class="field"><label>搬送速度 v <span class="unit">mm/s</span></label><input data-load-field="speedMmS" inputmode="decimal" /></div>
+                <div class="field"><label>加速時間 t<sub>acc</sub> <span class="unit">ms</span></label><input data-load-field="accelTimeMs" inputmode="decimal" /></div>
+                <div class="field"><label>追加回転慣性 J<sub>extra</sub> <span class="unit">×10^-6 kgm²</span></label><input data-load-field="extraInertiaE6" inputmode="decimal" /></div>
+                <div class="field"><label>比較モータトルク <span class="unit">N m</span></label><input data-load-field="availableTorqueNm" inputmode="decimal" /></div>
+                <div class="field"><label>目標安全率 S<sub>f</sub> <span class="unit">x</span></label><input data-load-field="safetyFactorTarget" inputmode="decimal" /></div>
+              </div>
+              <p class="field-help"><b>加速時間指定</b>は台形加速の条件が分かる場合に使います。<b>自起動/f²式</b>は、立ち上がり時間を置かない概算です。ボールねじでは予圧荷重と予圧摩擦を別項で扱います。</p>
+            </section>
+            <section class="load-output-card">
+              <div id="loadFormulaBox" class="load-result-card"></div>
+              <div class="table-scroll load-table-scroll">
+                <table>
+                  <thead><tr><th class="text">項目</th><th>値</th><th class="text">式/意味</th></tr></thead>
+                  <tbody id="loadCalcRows"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+          <div class="load-visual-grid">
+            <section class="diagram-card">
+              <h3>機構の図解</h3>
+              <canvas id="mechanismCanvas" width="700" height="300"></canvas>
+              <p class="field-help" id="mechanismCaption">トルク換算に使う寸法を示します。</p>
+            </section>
+            <section class="diagram-card">
+              <h3>運転パターン</h3>
+              <canvas id="motionPatternCanvas" width="700" height="300"></canvas>
+              <p class="field-help" id="motionPatternCaption">搬送速度と加速時間から作る簡易速度パターン。</p>
+            </section>
+          </div>
+          <div class="load-visual-grid">
+            <section class="formula-card">
+              <h3>式</h3>
+              <div id="loadEquationCards" class="equation-list"></div>
+            </section>
+            <section class="formula-card">
+              <h3>記号の意味</h3>
+              <div id="loadVariableLegend" class="variable-grid"></div>
+            </section>
+          </div>
+          <div class="formula-card">
+            <h3>計算例</h3>
+            <div id="loadExamplesBox" class="example-grid"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="page-section" id="page-method" data-page="method">
+        <section class="panel prose-panel">
+          <div class="panel-title-row">
+            <h2>計算方法</h2>
+            <span class="small-chip">物理モデル / 選定ロジック</span>
+          </div>
+          <div class="prose-grid method-grid">
+            <article>
+              <h3>1. 指令PPS、フルステップ相当PPS、RPM</h3>
+              <p>このツールでは目標速度 <code>rpm</code> を基準にし、STEP入力PPSを従属値として換算します。<code>PPS = rpm × stepsPerRev × microsteps / 60</code> です。マイクロステップを変更してもrpmは保持し、PPSだけを再計算します。カタログの速度-トルク曲線がフルステップ条件なら、参照する横軸は <code>PPS / microsteps</code> です。</p>
+            </article>
+            <article>
+              <h3>2. 電流モデル</h3>
+              <p>各相を <code>L di/dt = v - R i - e</code> と見なし、ドライバの電圧利用率、decay係数、チョッパ帯域で平均電流を更新します。PWM周期内の鋸歯状リップルは解かず、電流制限と逆起電力による追従遅れを中心に見ます。</p>
+            </article>
+            <article>
+              <h3>3. トルクモデル</h3>
+              <p>ロータ電気角に対するq軸電流から <code>T ≈ Kt × Iq</code> を計算します。<code>Kt</code> は <code>holdingTorque / ratedCurrent</code> から置いた近似値です。高電流側は簡易飽和を入れ、ディテントトルクは周期的な外乱として足します。</p>
+            </article>
+            <article>
+              <h3>4. 機械モデル</h3>
+              <p>慣性は <code>Jtotal = Jrotor + Jload / gearRatio²</code>、出力負荷は <code>Tload_motor = Tload_output / (gearRatio × efficiency)</code> でモータ軸へ換算します。粘性項がある場合はオイラーではなく指数解で速度を更新します。</p>
+            </article>
+            <article>
+              <h3>5. 脱出トルク曲線の扱い</h3>
+              <p>読み込んだ曲線は「時間で振動する状態量」ではなく「速度に対する定常限界包絡」です。時間応答のトルクタブには、任意で現在速度から読んだ上限参照線を重ねます。主表示は速度-トルク運転点グラフで、曲線、過渡軌跡、現在点、目標点を分けて表示します。</p>
+            </article>
+            <article>
+              <h3>6. 曲線未入力時の速度-トルク表示</h3>
+              <p>曲線がない場合でも、時系列サンプルから <code>実速度 → フルステップ相当kpps</code> と <code>|モータ軸トルク|</code> を作り、どの速度域・トルク域を通ったかを表示します。この場合、限界線は無いので余裕率は解析近似だけです。</p>
+            </article>
+            <article>
+              <h3>7. 自動刻み</h3>
+              <p>計算刻みは、STEP間隔、巻線時定数 <code>L/R</code>、機械系の概算固有周期から決めます。必要ループ数が上限を超えた場合や、刻み下限に当たった場合はモデルレビューへ出します。</p>
+            </article>
+            <article>
+              <h3>8. このモデルで見てよいもの</h3>
+              <p>電流追従の遅れ、逆起電力でトルクが落ちる傾向、負荷角が大きくなる傾向、ドライバ電流/電圧/熱の粗い比較、速度-トルク曲線に対する運転点の位置を見る用途に向きます。</p>
+            </article>
+            <article>
+              <h3>9. このモデルで断定しないもの</h3>
+              <p>実機の脱調限界、共振谷、プルイン起動領域、個体差、巻線温度上昇によるR変化、実PWMリップル、電源容量、配線インダクタンス、機械バックラッシはまだ簡略化しています。最終判断は実データシート曲線と実機評価が必要です。</p>
+            </article>
+            <article>
+              <h3>10. レビュー表示の読み方</h3>
+              <p>OK/NGではなく、追従誤差、負荷角、相電流誤差、BEMF/VM、PWM/PPS、熱、曲線範囲外参照を並べます。危ない候補を早く見つけるための計算メモとして使うのが安全です。</p>
+            </article>
+          </div>
+          <div class="formula-card method-rich-card">
+            <h3>確認順序</h3>
+            <ol>
+              <li>負荷トルク T<sub>L</sub> と加速トルク T<sub>a</sub> を分けて確認する。</li>
+              <li>必要トルク T<sub>M</sub> = (T<sub>L</sub> + T<sub>a</sub>) S<sub>f</sub> を速度-トルク曲線と比較する。</li>
+              <li>速度-トルク曲線の横軸がフルステップ基準か、STEP入力基準かを確認する。</li>
+              <li>時間応答で電流遅れ、負荷角、平均必要トルク、運転点軌跡を見る。</li>
+            </ol>
+            <p>負荷計算は選定条件、時間応答はその条件での過渡挙動を確認するための表示です。</p>
+          </div>
+          <div class="formula-box">
+            <h3>主要な式と近似</h3>
+            <pre><code>// 角度・速度
+stepsPerRev = 360 / stepAngleDeg
+rotorTeeth = stepsPerRev / 4
+theta_e = rotorTeeth * theta
+rpm = inputPPS / microsteps / stepsPerRev * 60
+fullStepPPS = inputPPS / microsteps
+fullStepKPPS = fullStepPPS / 1000
+
+// 指令電流
+phi = commandPulse * pi / (2 * microsteps)
+Ia_ref = Icmd * cos(phi)
+Ib_ref = Icmd * sin(phi)
+
+// 巻線・逆起電力
+L * dIa/dt = vA - R * Ia - backEMF_A
+L * dIb/dt = vB - R * Ib - backEMF_B
+backEMF_A = -Ke * omega * sin(theta_e)
+backEMF_B =  Ke * omega * cos(theta_e)
+
+// dq相当のトルク
+Iq = -Ia * sin(theta_e) + Ib * cos(theta_e)
+T_em = Kt * Iq * saturation
+saturation = 1 / (1 + 0.4 * max(|Iq|/Irated - 1.15, 0)^2)
+T_detent = -Tdetent * sin(4 * theta_e)
+T_motor = T_em + T_detent
+
+// 負荷換算
+Jtotal = Jrotor + Jload_output / gearRatio^2
+Btotal = Bmotor + Bload_output / gearRatio^2
+Tload_motor = Tload_output / (gearRatio * efficiency)
+Jtotal * domega/dt = T_motor - Tload_passive - Btotal * omega
+
+// 評価用平均
+Tmotor_avg(t) = movingAverage(T_motor, window)
+Treq(t) = Tload_passive + Btotal*omega + Jtotal*domega/dt
+Treq_avg(t) = movingAverage(Treq, window)
+window ≈ clamp(4/fullStepPPS, 8 ms, 120 ms)
+
+// 負荷計算と安全率
+TL_motor = F * D / (2 * efficiency)
+Ta = Jtotal * alpha
+TM = (TL_motor + Ta) * safetyFactor
+inertiaRatio = Jload / Jrotor
+
+// 脱出トルク曲線との比較
+torqueCurveX = fullStepPPS  // フルステップ曲線の場合
+torqueCurveX = inputPPS     // STEP入力基準曲線の場合
+margin(t) = Tpullout(torqueCurveX) / |Treq_avg(t)|</code></pre>
+          </div>
+          <div class="method-notes">
+            <article>
+              <h3>妥当性を見るときの順番</h3>
+              <ol>
+                <li>まず <b>PPS/RPM換算</b> と <b>フルステップ曲線かどうか</b> を確認する。</li>
+                <li>速度-トルク運転点が、曲線の急落領域や入力範囲外に入っていないかを見る。</li>
+                <li>相電流が目標電流から大きく遅れている場合、トルク余裕より電流追従が支配的。</li>
+                <li>負荷角が大きい場合、平均トルクは足りていても同期余裕は小さい。</li>
+                <li>最後にドライバのVM、実用電流、熱、PWM/PPS比を見る。</li>
+              </ol>
+            </article>
+            <article>
+              <h3>現版の注意すべき近似</h3>
+              <p>速度-トルク曲線を読み込んだ場合、計算中の電磁トルクをその曲線でクリップしています。これは安全側の上限包絡としては便利ですが、厳密な時間領域の物理ではありません。実機では共振、制御方式、巻線温度、電源電圧降下で曲線形状が変わります。</p>
+            </article>
+          </div>
+        </section>
+      </section>
+
+      <section class="page-section" id="page-reference" data-page="reference">
+        <section class="panel table-panel reference-panel">
+            <div class="panel-title-row">
+              <h2>代表値表</h2>
+              <span>現在の内蔵プリセット</span>
+            </div>
+            <p class="reference-note">色付きセルは推定・代表化・内部仮定を含む値です。モータ表の「推定/代表項目」と「根拠/注意」に、どの値が推定なのかを分けて書いています。ドライバの「実用[A]」「PWM/chopper」「θJA」は実装条件に強く依存する比較用の目安です。</p>
+            <div class="reference-grid">
+              <section>
+                <h3>モータドライバ代表値</h3>
+                <div class="table-scroll reference-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th class="text">メーカー</th>
+                        <th class="text">IC</th>
+                        <th>VM [V]</th>
+                        <th>Imax [A]</th>
+                        <th>実用 [A]</th>
+                        <th>µstep</th>
+                        <th class="text">PWM/chopper</th>
+                        <th>Rds [ohm]</th>
+                        <th>θJA</th>
+                        <th class="text">推定/代表項目</th>
+                        <th class="text">データ元/注意</th>
+                      </tr>
+                    </thead>
+                    <tbody id="driverReferenceRows"></tbody>
+                  </table>
+                </div>
+            </section>
+              <section>
+                <h3>モータ代表値</h3>
+                <div class="table-scroll reference-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th class="text">型番</th>
+                        <th>step [deg]</th>
+                        <th>I [A]</th>
+                        <th>R [ohm]</th>
+                        <th>L [mH]</th>
+                        <th>T hold [N m]</th>
+                        <th>Jr [x10^-4]</th>
+                        <th>detent [N m]</th>
+                        <th class="text">データ状態</th>
+                        <th class="text">推定/代表項目</th>
+                        <th class="text">根拠/注意</th>
+                      </tr>
+                    </thead>
+                    <tbody id="motorReferenceRows"></tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </section>
+
+      </section>
+    </main>
+
+    <script src="app.js?v=20260610l"></script>
+  </body>
+</html>

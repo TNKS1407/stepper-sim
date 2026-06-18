@@ -1,0 +1,13 @@
+{
+  "name": "stepper-motor-simulator",
+  "version": "2026.6.11",
+  "private": true,
+  "description": "ステッピングモータ選定・時間応答シミュレータ（単一HTML+JS）。本体はブラウザで index.html を開くだけで動作し、依存はテスト実行時のみ。",
+  "scripts": {
+    "test": "node fuzz_invariants.js",
+    "check": "node --check app.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.0.0"
+  }
+}
